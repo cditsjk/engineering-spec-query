@@ -72,6 +72,28 @@ python3 -m PyInstaller --onefile --windowed --name "工程建设规范查询工�
     └── demo_capture.py    # 演示截图脚本（Edge CDP 驱动）
 ```
 
+## 更新日志
+
+### v1.0.0 — 2026-12-15（首次发布）
+
+发布仓库：[github.com/cditsjk/engineering-spec-query](https://github.com/cditsjk/engineering-spec-query)（Public）
+
+本次发布包含：
+
+**新增**
+- 编号精确查询：自动提取纯数字核心，避免 `GB/T` 前缀漏掉现行强制性国标。
+- 关键词模糊查询：中文/关键词一次列出相关工程建设规范，自动识别查询模式并标注徽标。
+- 批量查询与截图 OCR 识别；展示现行/废止状态、发布/实施/废止日期与替代关系。
+- 接入住建部工程建设标准库，覆盖 `GB 50016` 等工程建设国标及 JGJ/CJJ/TB/JTG 行标。
+
+**修复**
+- 性能：三路官方源与详情页查询改为并发，网络 IO 令牌式限速，批量 5 条约 2.7s。
+- 安全：Host 头校验（防 DNS rebinding）、随机 CSRF Token、Content-Type 校验、请求体限流、官方域名白名单（防 SSRF）、打包日志路径修正。
+- 前端：修复全部 8 个按钮事件绑定失效的问题（原生 DOM 误用 jQuery 式 `.click(fn)`），改为 `addEventListener`，查询按钮在真实浏览器中可用。
+- 数据：统一清洗 `<sacinfo>` 高亮标签；工程建设属性严格按标准编号段判断，剔除船舶/冶金/建材等非工程行业误纳。
+
+详细审查过程见 [REVIEW.md](REVIEW.md)。
+
 ## 免责声明
 
 数据来自官方公开平台，仅供参考；**正式结论请以官方原文为准**。查询与 OCR 需联网访问官方接口，离线时可手动粘贴文字查询。
