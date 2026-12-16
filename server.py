@@ -37,6 +37,12 @@ from urllib.error import URLError, HTTPError
 # ---------------------------------------------------------------------------
 BASE = "https://std.samr.gov.cn"
 CCSN = "https://www.ccsn.org.cn"     # 国家工程建设标准化信息网（住建部工程建设国标权威源）
+# 住建部接口路径候选：官方曾在 2026-12 把 /api/... 迁到 /newweb/api/...。
+# 这里保留新旧路径，启动时自动探测可用者；以后官方再改路径，只需在此追加一项。
+CCSN_API_PATHS = (
+    "/newweb/api/StandardQuery.assx/queryStandard",
+    "/api/StandardQuery.assx/queryStandard",
+)
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " \
      "(KHTML, like Gecko) Chrome/124.0 Safari/537.36"
 HTTP_TIMEOUT = 12            # 单次官方请求超时（秒）
@@ -385,20 +391,64 @@ def query_std(query: str, kind: str, limit: int | None = None) -> list[dict]:
     return result
 
 
+# 住建部接口探测结果：None=未探测，""=全部候选失败，其余=当前可用路径
+_ccsn_path = [None]
+_ccsn_lock = threading.Lock()
+
+
+def probe_ccsn_path(force: bool = False) -> str:
+    """自动探测可用的住建部接口路径，结果在进程内缓存。
+
+    官方在 2026-12 把 /api/... 迁到 /newweb/api/...；以后若再改路径，
+    只需在 CCSN_API_PATHS 追加候选，本函数会自动挑出可用的那个，
+    无需改业务代码、也无需用户更新程序逻辑。
+    """
+    with _ccsn_lock:
+        if not force and _ccsn_path[0] is not None:
+            return _ccsn_path[0]
+        for p in CCSN_API_PATHS:
+            data = _fetch(p, {"gjz": "50016", "pageIndex": 1, "pageSize": 1},
+                          post=True, base=CCSN)
+            if not data:
+                continue
+            try:
+                obj = json.loads(data.decode("utf-8", "ignore"))
+                if isinstance(obj.get("List"), list):
+                    _ccsn_path[0] = p
+                    log("ccsn api path -> " + p)
+                    return p
+            except (ValueError, AttributeError):
+                continue
+        _ccsn_path[0] = ""
+        log("ccsn api unavailable: all candidate paths failed")
+        return ""
+
+
+def _pick_field(r: dict, *names: str) -> str:
+    """字段兼容：官方若改字段名，按候选名依次取值，避免数据源整源失效。"""
+    for n in names:
+        v = r.get(n)
+        if v is not None:
+            return str(v).strip()
+    return ""
+
+
 def query_ccsn(query: str, limit: int | None = None) -> list[dict]:
     """查国家工程建设标准化信息网（住建部工程建设国标/行标权威源）。
 
     工程建设国家标准（GB 5xxxx，如 GB 50016 建筑设计防火规范）不纳入
     std.samr.gov.cn，官方指定到此库查询。接口为 POST 表单，返回 JSON。
+    路径自动探测 + 字段多候选兼容，降低官方改接口带来的影响。
     """
     limit = limit or MAX_ROWS
     ck = "ccsn|%s|%d" % (query, limit)
     cached = _cache.get(ck)
     if cached is not None:
         return cached
-    # 2026-12 官方迁移：接口路径新增 /newweb 前缀（旧 /api/... 返回 404）
-    data = _fetch("/newweb/api/StandardQuery.assx/queryStandard",
-                  {"gjz": query, "pageIndex": 1, "pageSize": limit},
+    path = probe_ccsn_path()
+    if not path:
+        return []
+    data = _fetch(path, {"gjz": query, "pageIndex": 1, "pageSize": limit},
                   post=True, base=CCSN)
     if not data:
         return []
@@ -409,22 +459,19 @@ def query_ccsn(query: str, limit: int | None = None) -> list[dict]:
         return []
     result = []
     for r in rows[:limit]:
-        def s(k):
-            v = r.get(k)
-            return "" if v is None else str(v).strip()
-
-        code = s("StandardCode")
+        code = _pick_field(r, "StandardCode", "stdCode", "code", "StandardNo")
+        rep = _pick_field(r, "ReplaceStandardCode", "replaceStandardCode", "ReplaceCode")
         result.append({
-            "id": s("Guid"),
+            "id": _pick_field(r, "Guid", "guid", "ID"),
             "code": code,
-            "name": s("StandardCNName"),
-            "state": s("StandardState"),
-            "issue": s("PublishDate")[:10],
-            "act": s("PerformDate")[:10],
-            "abolish": s("AbolishDate")[:10],
-            "replaces": [x for x in [s("ReplaceStandardCode")] if x],
+            "name": _pick_field(r, "StandardCNName", "StandardName", "CNName", "name"),
+            "state": _pick_field(r, "StandardState", "state", "Status"),
+            "issue": _pick_field(r, "PublishDate", "publishDate", "IssueDate")[:10],
+            "act": _pick_field(r, "PerformDate", "performDate", "ActDate")[:10],
+            "abolish": _pick_field(r, "AbolishDate", "abolishDate")[:10],
+            "replaces": [x for x in [rep] if x],
             "nature": "工程建设标准",
-            "trade": s("AreaOrTrade"),
+            "trade": _pick_field(r, "AreaOrTrade", "areaOrTrade", "Trade"),
             "kind": "ccsn",
             "detail_path": "ccsn",
             "engineering": True,
@@ -641,6 +688,12 @@ def _query_one(raw: str, only_eng: bool) -> dict:
         r["flags"] = flags
 
     notes = check_consistency(results)
+    # 住建部源不可用时明确提示：工程建设国标可能查不到，避免用户误以为“没有该标准”
+    if ccsn_q and not _ccsn_path[0]:
+        notes = list(notes) + [
+            "住建部工程建设库接口暂不可用（官方可能调整了接口地址），工程建设国标可能查不到；"
+            "请访问 www.ccsn.org.cn 核对官方原文。"
+        ]
     # 编号模式：若没有任何“精确/相关”命中（全是泛化），明确提示未精确找到，
     # 避免用户把模糊结果误当成目标标准。
     low_conf = False
@@ -663,6 +716,52 @@ def run_query(raw_text: str, only_eng: bool) -> dict:
     with ThreadPoolExecutor(max_workers=min(len(items), 4)) as ex:
         out = list(ex.map(lambda s: _query_one(s, only_eng), items))
     return {"items": out, "count": len(out)}
+
+
+# ---------------------------------------------------------------------------
+# 数据源健康自检：前端启动时展示，接口被改/宕机第一时间可见
+# ---------------------------------------------------------------------------
+_health_cache = TTLCache(60, 4)
+
+
+def check_sources() -> dict:
+    """轻量探测三个官方源是否可用；结果缓存 60 秒，避免频繁打扰官方接口。"""
+    cached = _health_cache.get("all")
+    if cached is not None:
+        return cached
+    probes = {
+        "gb": lambda: bool(query_std("1499.1", "gb", 1)),
+        "hb": lambda: bool(query_std("JGJ 3", "hb", 1)),
+        "ccsn": lambda: bool(probe_ccsn_path()),
+    }
+    status: dict[str, dict] = {}
+    with ThreadPoolExecutor(max_workers=len(probes)) as ex:
+        futs = {ex.submit(fn): name for name, fn in probes.items()}
+        for fut, name in futs.items():
+            try:
+                ok = bool(fut.result())
+            except Exception as e:
+                log("health probe %s failed: %r" % (name, e))
+                ok = False
+            status[name] = {"ok": ok}
+    labels = {
+        "gb": "全国标准信息公共服务平台 · 国家标准",
+        "hb": "全国标准信息公共服务平台 · 行业标准",
+        "ccsn": "国家工程建设标准化信息网 · 住建部",
+    }
+    for k, v in status.items():
+        v["name"] = labels[k]
+        v["note"] = "正常" if v["ok"] else (
+            "接口不可用或地址可能已调整，请访问官网核对" if k == "ccsn" else "接口暂不可用")
+    if status.get("ccsn", {}).get("ok"):
+        status["ccsn"]["path"] = _ccsn_path[0]
+    result = {
+        "ok": all(v["ok"] for v in status.values()),
+        "sources": status,
+        "checked_at": now_stamp(),
+    }
+    _health_cache.set("all", result)
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -839,7 +938,8 @@ class Handler(BaseHTTPRequestHandler):
             html = html.replace("__CSRF_TOKEN__", TOKEN)
             self._send(200, html.encode("utf-8"), "text/html; charset=utf-8")
         elif self.path == "/api/health":
-            self._send(200, b'{"ok":true}', "application/json; charset=utf-8")
+            self._send(200, json.dumps(check_sources(), ensure_ascii=False).encode("utf-8"),
+                       "application/json; charset=utf-8")
         else:
             self._send(404, b"not found", "text/plain; charset=utf-8")
 
