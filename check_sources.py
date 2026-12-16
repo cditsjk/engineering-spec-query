@@ -1,0 +1,129 @@
+# -*- coding: utf-8 -*-
+"""
+官方接口自检脚本 —— 一键验证所有数据源是否可用、字段是否变化。
+
+用法：
+    python check_sources.py
+
+用途：
+    官方接口由对方控制，无法阻止其调整。若某天查询异常，先跑本脚本，
+    可快速判断是「网络不通」「接口路径改了」还是「返回字段改名」。
+    本脚本只读公开接口，不修改任何本地数据。
+"""
+from __future__ import annotations
+
+import json
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import datetime
+
+UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+      "(KHTML, like Gecko) Chrome/124.0 Safari/537.36")
+TIMEOUT = 18
+OK = "[ OK ]"
+BAD = "[FAIL]"
+
+
+def fetch(url: str, params: dict | None = None, *, post: bool = False):
+    """返回 (http_status, body_bytes, error_text)"""
+    p = urllib.parse.urlparse(url)
+    headers = {"User-Agent": UA, "Referer": "%s://%s/" % (p.scheme, p.netloc)}
+    data = None
+    if params is not None:
+        if post:
+            data = urllib.parse.urlencode(params).encode("utf-8")
+            headers["Content-Type"] = "application/x-www-form-urlencoded"
+        else:
+            url += "?" + urllib.parse.urlencode(params)
+    try:
+        req = urllib.request.Request(url, data=data, headers=headers)
+        with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+            return r.status, r.read(), ""
+    except urllib.error.HTTPError as e:
+        return e.code, b"", "HTTP %s" % e.code
+    except Exception as e:
+        return 0, b"", repr(e)
+
+
+def check_json(name: str, url: str, params: dict, fields: tuple,
+               *, post: bool = False, list_key: str = "rows") -> bool:
+    code, body, err = fetch(url, params, post=post)
+    if code != 200:
+        print("%s %-26s %s" % (BAD, name, err or "非 200"))
+        return False
+    try:
+        obj = json.loads(body.decode("utf-8", "ignore"))
+        rows = obj.get(list_key) or []
+    except Exception as e:
+        print("%s %-26s 解析失败：%r" % (BAD, name, e))
+        return False
+    if not rows:
+        print("%s %-26s HTTP 200 但无数据（可能是检索词无匹配，需人工确认）" % (BAD, name))
+        return False
+    missing = [f for f in fields if f not in rows[0]]
+    if missing:
+        print("%s %-26s 字段缺失：%s" % (BAD, name, ", ".join(missing)))
+        return False
+    sample = str(rows[0].get(fields[0], ""))[:52]
+    print("%s %-26s %d 条 · 字段齐全 · 样例：%s" % (OK, name, len(rows), sample))
+    return True
+
+
+def main() -> None:
+    print("=" * 70)
+    print("官方接口自检 · %s" % datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
+    print("=" * 70)
+
+    results = {}
+    results["国标检索"] = check_json(
+        "gbQueryPage", "https://std.samr.gov.cn/gb/search/gbQueryPage",
+        {"searchText": "1499.1", "pageSize": 3, "pageNumber": 1},
+        ("id", "C_STD_CODE", "C_C_NAME", "STATE"))
+    results["行标检索"] = check_json(
+        "hbPage", "https://std.samr.gov.cn/hb/search/hbPage",
+        {"searchText": "JGJ 3", "pageSize": 3, "pageNumber": 1},
+        ("id", "C_STD_CODE", "C_C_NAME", "STATE"))
+
+    # 住建部：新路径必须通过；旧路径 404 属预期，仅作参考
+    ccsn_fields = ("Guid", "StandardCode", "StandardCNName", "StandardState",
+                   "PublishDate", "PerformDate")
+    results["住建部 /newweb（现行）"] = check_json(
+        "住建部 /newweb（现行）",
+        "https://www.ccsn.org.cn/newweb/api/StandardQuery.assx/queryStandard",
+        {"gjz": "50016", "pageIndex": 1, "pageSize": 2},
+        ccsn_fields, post=True, list_key="List")
+    old_code, _, _ = fetch(
+        "https://www.ccsn.org.cn/api/StandardQuery.assx/queryStandard",
+        {"gjz": "50016", "pageIndex": 1, "pageSize": 2}, post=True)
+    print("%s %-26s %s" % (OK if old_code == 404 else "[INFO]",
+                           "住建部 /api（旧路径）",
+                           "404（已废弃，符合预期）" if old_code == 404
+                           else "HTTP %s（需人工确认）" % old_code))
+
+    print("-" * 70)
+    if not results.get("住建部 /newweb（现行）"):
+        print("提示：住建部接口可能再次迁移。请到官网抓包确认新路径，")
+        print("      然后把它追加到 server.py 顶部的 CCSN_API_PATHS 即可，业务代码无需改动。")
+
+    # 详情页只验可达性与关键标记
+    code, b, err = fetch("https://std.samr.gov.cn/gb/search/gbDetailed",
+                         {"id": "1BD5B9878E592FCEE06397BE0A0A10CC"})
+    html = b.decode("utf-8", "ignore")
+    detail_ok = code == 200 and "代替了以下标准" in html
+    print("%s %-26s %s" % (OK if detail_ok else BAD, "国标详情页/替代关系",
+                           "可达且标记存在" if detail_ok else (err or "页面结构可能变化")))
+
+    code, b, err = fetch("https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js")
+    print("%s %-26s %s" % (OK if code == 200 else BAD, "OCR 组件 CDN",
+                           "可达" if code == 200 else (err or "不可达")))
+
+    print("-" * 70)
+    bad = [k for k, v in results.items() if not v]
+    print("结论：%s" % ("全部通过" if not bad and detail_ok else
+                        "需关注 → " + "、".join(bad + ([] if detail_ok else ["详情页"]))))
+    print("说明：本脚本只做只读探测；结果以官方平台实际页面为准。")
+
+
+if __name__ == "__main__":
+    main()
