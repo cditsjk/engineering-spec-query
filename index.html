@@ -77,6 +77,10 @@
   @keyframes sp{to{transform:rotate(360deg)}}
   footer{text-align:center;color:var(--muted);font-size:11.5px;padding:10px 18px 26px}
   a{color:var(--brand)}
+  .srcbar{font-size:12px;color:var(--muted);margin-bottom:14px;padding:8px 12px;
+    background:#fff;border:1px solid var(--line);border-radius:8px}
+  .srcbar .badge{margin-right:6px}
+  .srcbar .notice{margin-top:8px}
 </style>
 </head>
 <body>
@@ -86,6 +90,7 @@
 </header>
 
 <div class="wrap">
+  <div class="srcbar" id="srcStatus">正在自检官方数据源…</div>
   <div class="panel">
     <h2>① 输入规范编号或关键词</h2>
     <label>支持一行一条：既可查规范编号（<code>GB 50016-2014</code>），也可直接输关键词模糊查询（<code>防火</code>、<code>钢结构设计</code>、<code>抗震</code>），一次列出所有相关工程建设规范。可粘贴清单或上传截图识别。</label>
@@ -414,6 +419,27 @@
     var a = document.createElement('a'); a.href=URL.createObjectURL(blob);
     a.download='规范核对表.csv'; a.click(); URL.revokeObjectURL(a.href);
   });
+
+  // 启动自检：官方接口被改/宕机时，页面顶部第一时间标红提示
+  function checkSourceStatus(){
+    var box = $('srcStatus');
+    fetch('/api/health').then(function(r){ return r.json(); }).then(function(d){
+      box.innerHTML = '';
+      box.appendChild(el('b',null,'数据源自检：'));
+      var src = d.sources || {};
+      [['gb','国标库'],['hb','行标库'],['ccsn','住建部工程建设库']].forEach(function(p){
+        var s = src[p[0]] || {};
+        box.appendChild(el('span','badge '+(s.ok?'b-ok':'b-bad'), p[1]+'：'+(s.ok?'正常':'异常')));
+        box.appendChild(document.createTextNode(' '));
+      });
+      box.appendChild(el('span',null,'（'+(d.checked_at||'')+'，结果缓存 60 秒）'));
+      if(src.ccsn && !src.ccsn.ok){
+        box.appendChild(el('div','notice bad',
+          '⚠ 住建部工程建设库接口异常：GB 5xxxx 等工程建设国标可能查不到。请访问 www.ccsn.org.cn 核对官方原文，或稍后重试。'));
+      }
+    }).catch(function(){ box.textContent='数据源自检失败：本地服务未就绪。'; });
+  }
+  checkSourceStatus();
 })();
 </script>
 </body>
