@@ -47,7 +47,17 @@
   .b-warn{background:var(--warnbg);color:var(--warn)}
   .b-bad{background:var(--badbg);color:var(--bad)}
   .b-eng{background:#eaf0fb;color:var(--brand2);margin-left:6px}
+  .b-gray{background:#eef1f5;color:#5b6673;margin-left:4px}
   .qgroup{margin:16px 0;border-top:1px solid var(--line);padding-top:14px}
+  .sumbox{border:1px solid var(--line);border-radius:10px;background:#fff;padding:12px 16px;
+    margin-bottom:16px;font-size:13px;display:flex;gap:18px;flex-wrap:wrap}
+  .sumbox .sitem b{font-size:16px;margin-right:3px}
+  .s-miss{color:var(--bad)} .s-change{color:var(--warn)} .s-repl{color:var(--brand)}
+  .notice{border-left:4px solid var(--warn);background:var(--warnbg);color:#7a4b00;
+    border-radius:6px;padding:9px 12px;font-size:12.5px;margin:8px 0}
+  .notice.bad{border-color:var(--bad);background:var(--badbg);color:var(--bad)}
+  .src{font-size:11.5px;color:var(--muted);margin-top:6px}
+  .src a{text-decoration:none}
   .qtitle{font-size:13px;color:var(--muted);margin-bottom:10px}
   .qtitle b{color:var(--txt)}
   .card{border:1px solid var(--line);border-left:4px solid var(--brand);border-radius:9px;
@@ -82,12 +92,14 @@
     <textarea id="input" placeholder="编号示例：&#10;GB 50016-2014&#10;JGJ 3-2010&#10;关键词示例：&#10;防火&#10;钢结构设计&#10;抗震设计"></textarea>
     <div class="row">
       <button id="btnQuery">开始查询</button>
+      <button class="ghost" id="btnImport">导入 Excel / CSV</button>
+      <input type="file" id="impFile" accept=".xlsx,.xlsm,.csv,.txt" hidden>
       <button class="ghost" id="btnDemo">编号示例</button>
       <button class="ghost" id="btnKwDemo">关键词示例</button>
       <button class="ghost" id="btnClear">清空</button>
       <label class="chk"><input type="checkbox" id="onlyEng" checked> 仅显示工程建设相关规范</label>
     </div>
-    <div class="hint">编号查询自动提取纯数字核心（如 <code>1499.1</code>），避免带前缀漏掉现行强标；关键词查询走三源模糊检索，按工程建设相关度排序。</div>
+    <div class="hint" id="importHint">编号查询自动提取纯数字核心（如 <code>1499.1</code>）；关键词查询走三源模糊检索，按相关度排序。导入支持 .xlsx / .csv / .txt，自动识别“编号”列，最多 200 条。</div>
   </div>
 
   <div class="panel">
@@ -103,17 +115,32 @@
       <h2 style="margin:0">③ 查询结果</h2>
       <span class="hint" id="stat"></span>
     </div>
+    <div class="sumbox" id="summary" hidden></div>
     <div id="results"></div>
     <div class="toolbar">
       <button class="ghost" id="btnGen">生成规范格式文字</button>
       <button class="ghost" id="btnCopy">复制</button>
       <button class="ghost" id="btnDownload">下载 TXT</button>
+      <button class="ghost" id="btnExportCsv">导出核对表 CSV</button>
     </div>
     <textarea id="output" class="outbox" hidden placeholder="生成的规范格式文字将显示在这里"></textarea>
   </div>
+  <div class="panel">
+    <details>
+      <summary style="cursor:pointer;font-weight:600;color:var(--brand2)">数据流向 · 能力边界 · 免责说明（点击展开）</summary>
+      <div style="margin-top:12px;font-size:12.5px;color:var(--muted);line-height:1.8">
+        <p><b style="color:var(--txt)">数据发往哪里：</b>你的查询词只会发送到以下两个官方公开平台，本工具不内置、不缓存任何第三方数据，也不上传到其他服务器：
+        <br>① <a href="https://std.samr.gov.cn/" target="_blank" rel="noopener noreferrer">全国标准信息公共服务平台（std.samr.gov.cn）</a> — 国家标准与行业标准的状态、日期、替代关系；
+        <br>② <a href="https://www.ccsn.org.cn/" target="_blank" rel="noopener noreferrer">国家工程建设标准化信息网（住建部，ccsn.org.cn）</a> — 工程建设国标（GB 5xxxx）与 JGJ/CJJ/TB/JTG 等行标。</p>
+        <p><b style="color:var(--txt)">OCR 依赖联网：</b>截图识别使用 tesseract.js，首次使用需从 CDN 下载组件与中英文语言包（约 10–20MB）。<b>无网络时无法识别</b>，可直接把截图里的文字粘贴到输入框查询。</p>
+        <p><b style="color:var(--txt)">结果可信度：</b>每条结果均标注官方来源与查询时间；当状态无法识别、或同一标准在不同来源状态不一致时，会显示醒目提示。匹配强度分为「精确 / 相关 / 泛化」，关键词查询多为泛化匹配，请核对编号后再引用。</p>
+        <p><b style="color:var(--txt)">能力边界：</b>数据来自公开接口，可能存在更新延迟、收录不全（如部分 TB 铁路标准）；工具仅作辅助检索，<b style="color:var(--bad)">正式采用前请务必打开官方详情核对原文</b>。</p>
+      </div>
+    </details>
+  </div>
 </div>
 
-<footer>数据来自官方公开平台，仅供参考；正式结论请以官方原文为准。工具在浏览器本地运行，不上传你的输入到其他服务器。</footer>
+<footer>数据来自官方公开平台，仅供参考；正式采用前请以官方原文为准。查询经本地服务转发至官方平台，输入内容不上传至其他服务器。</footer>
 
 <script>
 (function(){
@@ -129,9 +156,16 @@
     return e;
   }
   function stateBadge(s){
-    if(s === '现行' || s === '即将实施') return {cls:'b-ok', t:s};
-    if(s === '废止' || s === '被代替') return {cls:'b-bad', t:s};
-    return {cls:'b-warn', t:s || '状态未知'};
+    var n = ({'现行有效':'现行','有效':'现行','已废止':'废止','作废':'废止',
+              '全部代替':'被代替','部分代替':'被代替'})[s] || s;
+    if(n === '现行' || n === '即将实施') return {cls:'b-ok', t:n};
+    if(n === '废止' || n === '被代替') return {cls:'b-bad', t:n};
+    return {cls:'b-warn', t:n || '状态待核实'};
+  }
+  function flagBadge(f){
+    if(f === '状态待核实' || f === '状态变化') return {cls:'b-warn', t:'⚠ '+f};
+    if(f === '已被替代' || f === '替代旧标准') return {cls:'b-bad', t:f};
+    return {cls:'b-gray', t:f};
   }
   function detailUrl(r){
     if(r.kind === 'ccsn'){
@@ -143,24 +177,36 @@
 
   function render(data){
     var box = $('results'); box.innerHTML = '';
-    var total = 0;
+    var total = 0, missed = 0, changed = 0, replaced = 0, unsured = 0;
     data.items.forEach(function(item){
       var g = el('div','qgroup');
       var t = el('div','qtitle'); t.appendChild(el('b',null,item.input));
       if(item.mode === 'keyword') t.appendChild(el('span','badge b-eng','关键词模糊'));
       if(item.query && item.query !== item.input) t.appendChild(document.createTextNode('  → 检索：' + item.query));
       g.appendChild(t);
-      if(item.error){ g.appendChild(el('div','empty',item.error)); box.appendChild(g); return; }
-      if(!item.results.length){ g.appendChild(el('div','empty','未查到相关标准（可取消“仅工程建设”筛选后重试）')); box.appendChild(g); return; }
+      // 一致性 / 状态不明提示（醒目，方便复核）
+      (item.notes||[]).forEach(function(n){ g.appendChild(el('div','notice',n)); });
+      if(item.error){ g.appendChild(el('div','empty',item.error)); missed++; box.appendChild(g); return; }
+      if(!item.results.length){
+        g.appendChild(el('div','empty','⚠ 未找到相关标准：三路官方源均无匹配。请核对编号，或取消“仅工程建设”筛选重试。'));
+        missed++; box.appendChild(g); return;
+      }
       item.results.forEach(function(r){
         total++;
         var c = el('div','card');
         var head = el('div');
         var a = el('a','code',r.code); a.href = detailUrl(r); a.target='_blank'; a.rel='noopener noreferrer';
         head.appendChild(a);
-        var sb = stateBadge(r.state); head.appendChild(document.createTextNode(' '));
+        var sb = stateBadge(r.state_norm || r.state); head.appendChild(document.createTextNode(' '));
         head.appendChild(el('span','badge '+sb.cls, sb.t));
         if(r.engineering) head.appendChild(el('span','badge b-eng','工程建设'));
+        if(r.match) head.appendChild(el('span','badge b-gray','匹配：'+r.match));
+        (r.flags||[]).forEach(function(f){
+          var fb = flagBadge(f); head.appendChild(el('span','badge '+fb.cls, fb.t));
+          if(f === '状态变化') changed++;
+          if(f === '已被替代' || f === '替代旧标准') replaced++;
+          if(f === '状态待核实') unsured++;
+        });
         c.appendChild(head);
         c.appendChild(el('div','name',r.name));
         var meta = el('div','meta');
@@ -176,11 +222,26 @@
             (r.replaced_by && r.replaced_by.length ? '（点击标准号查看官方详情）' : ''));
           c.appendChild(rp);
         }
+        // 官方来源 + 查询时间（可信度）
+        var src = el('div','src');
+        src.appendChild(document.createTextNode('来源：'));
+        var sl = el('a',null,r.source||'官方公开平台'); sl.href=r.source_url||'https://std.samr.gov.cn/';
+        sl.target='_blank'; sl.rel='noopener noreferrer'; src.appendChild(sl);
+        src.appendChild(document.createTextNode(' · 查询时间：'+(r.checked_at||'-')));
+        c.appendChild(src);
         g.appendChild(c);
       });
       box.appendChild(g);
     });
-    $('stat').textContent = '共 ' + total + ' 条结果';
+    // 核对摘要
+    var sm = $('summary'); sm.innerHTML=''; sm.hidden=false;
+    [['总结果',total,''],['未找到',missed,'s-miss'],['状态变化',changed,'s-change'],
+     ['替代关系',replaced,'s-repl'],['状态待核实',unsured,'s-change']]
+      .forEach(function(p){
+        var d=el('span','sitem '+(p[2]||'')); d.appendChild(el('b',null,String(p[1])));
+        d.appendChild(document.createTextNode(p[0])); sm.appendChild(d);
+      });
+    $('stat').textContent = '共 ' + total + ' 条 · ' + missed + ' 条未找到';
     $('resultPanel').hidden = false;
   }
 
@@ -205,6 +266,36 @@
     return lines.join('\n');
   }
 
+  function csvCell(v){
+    var s = (v===null||v===undefined) ? '' : String(v);
+    return '"' + s.replace(/"/g,'""') + '"';
+  }
+  function buildCsv(){
+    if(!lastData) return '';
+    var head=['输入','检索词','模式','标准号','标准名称','归一化状态','原始状态',
+              '是否工程建设','匹配强度','官方来源','官方链接','发布日期','实施日期',
+              '废止日期','替代/被替代','核对标记','查询时间','未找到'];
+    var rows=[head];
+    lastData.items.forEach(function(item){
+      if(item.error || !item.results || !item.results.length){
+        rows.push([item.input,item.query||'',item.mode||'','','','','','','','','','','','','',
+                   (item.notes||[]).join('；'),item.checked_at||'', (item.error||'是')]);
+        return;
+      }
+      item.results.forEach(function(r){
+        var rel=[];
+        (r.replaced_by||[]).forEach(function(x){ rel.push('被《'+x.code+'》替代'); });
+        (r.replaces||[]).forEach(function(x){ rel.push('代替'+x); });
+        if(r.abolish) rel.push('废止日期'+r.abolish);
+        rows.push([item.input,item.query||'',item.mode||'',r.code,r.name,
+                   r.state_norm||'',r.state||'',r.engineering?'是':'否',r.match||'',
+                   r.source||'',detailUrl(r),r.issue||'',r.act||'',r.abolish||'',
+                   rel.join('；'),(r.flags||[]).join('、'),r.checked_at||'','否']);
+      });
+    });
+    return '\ufeff' + rows.map(function(row){return row.map(csvCell).join(',');}).join('\r\n');
+  }
+
   $('btnQuery').addEventListener('click', function(){
     var text = $('input').value.trim();
     if(!text){ alert('请先输入规范编号或名称'); return; }
@@ -226,6 +317,33 @@
     $('input').value = '防火\n钢结构设计\n抗震设计';
   });
   $('btnClear').addEventListener('click', function(){ $('input').value=''; $('results').innerHTML=''; $('resultPanel').hidden=true; $('output').value=''; });
+
+  // ---- 批量导入 Excel / CSV ----
+  $('btnImport').addEventListener('click', function(){ $('impFile').click(); });
+  $('impFile').addEventListener('change', function(){
+    var f = this.files && this.files[0];
+    if(!f) return;
+    var hint = $('importHint'); var old = hint.innerHTML;
+    hint.textContent = '正在解析 '+f.name+' …';
+    var rd = new FileReader();
+    rd.onload = function(){
+      var b64 = String(rd.result).split(',')[1] || '';
+      fetch('/api/import',{
+        method:'POST',
+        headers:{'Content-Type':'application/json','X-Token':TOKEN},
+        body:JSON.stringify({filename:f.name, content:b64})
+      }).then(function(r){ return r.json().then(function(j){ if(!r.ok) throw new Error(j.error||('HTTP '+r.status)); return j; }); })
+        .then(function(d){
+          if(!d.items || !d.items.length){ hint.textContent='未从文件中识别到标准号或关键词，请检查内容。'; return; }
+          $('input').value = d.items.join('\n');
+          hint.textContent = '已导入 '+d.count+' 条'+(d.note?'（'+d.note+'）':'')+'，点击“开始查询”。';
+        })
+        .catch(function(e){ hint.textContent='导入失败：'+e.message; });
+    };
+    rd.onerror = function(){ hint.textContent='读取文件失败。'; };
+    rd.readAsDataURL(f);
+    this.value = '';
+  });
 
   function setOcrText(t){
     var cur = $('input').value.trim();
@@ -288,6 +406,13 @@
     var blob = new Blob(['\ufeff'+t],{type:'text/plain;charset=utf-8'});
     var a = document.createElement('a'); a.href=URL.createObjectURL(blob);
     a.download='规范查询结果.txt'; a.click(); URL.revokeObjectURL(a.href);
+  });
+  $('btnExportCsv').addEventListener('click', function(){
+    var csv = buildCsv();
+    if(!csv){ alert('请先查询'); return; }
+    var blob = new Blob([csv],{type:'text/csv;charset=utf-8'});
+    var a = document.createElement('a'); a.href=URL.createObjectURL(blob);
+    a.download='规范核对表.csv'; a.click(); URL.revokeObjectURL(a.href);
   });
 })();
 </script>
