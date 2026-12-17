@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>工程建设规范查询</title>
+<style>
+  :root{--bg:#f4f6fa;--card:#fff;--line:#e3e8f0;--txt:#1f2a37;--muted:#6b7788;
+    --brand:#1558a8;--brand2:#0e3f7c;--ok:#1a7f4b;--okbg:#e8f6ee;--warn:#a86400;
+    --warnbg:#fff4e0;--bad:#b42318;--badbg:#fdecea;--shadow:0 2px 10px rgba(20,45,80,.08)}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:"Microsoft YaHei","PingFang SC",Segoe UI,Arial,sans-serif;
+    background:var(--bg);color:var(--txt);line-height:1.55;font-size:15px}
+  header{background:linear-gradient(120deg,var(--brand2),var(--brand));color:#fff;
+    padding:calc(14px + env(safe-area-inset-top)) 16px 14px;box-shadow:var(--shadow)}
+  header h1{margin:0;font-size:18px;letter-spacing:.5px}
+  header p{margin:4px 0 0;font-size:12px;opacity:.85}
+  .wrap{max-width:720px;margin:0 auto;padding:14px 12px 30px}
+  .panel{background:var(--card);border:1px solid var(--line);border-radius:12px;
+    padding:15px;box-shadow:var(--shadow);margin-bottom:12px}
+  .panel h2{margin:0 0 10px;font-size:15px;color:var(--brand2)}
+  textarea{width:100%;min-height:88px;resize:vertical;border:1px solid #cbd5e2;
+    border-radius:8px;padding:11px;font-size:15px;font-family:inherit;outline:none}
+  textarea:focus{border-color:var(--brand);box-shadow:0 0 0 3px rgba(21,88,168,.12)}
+  button{cursor:pointer;border:none;border-radius:9px;padding:12px 18px;font-size:15px;
+    font-weight:600;color:#fff;background:var(--brand);transition:.15s;min-height:44px}
+  button:hover{background:var(--brand2)}
+  button.ghost{background:#eef2f8;color:var(--brand2)}
+  button:disabled{opacity:.55}
+  .row{display:flex;gap:9px;flex-wrap:wrap;align-items:center;margin-top:11px}
+  .row button{flex:1;min-width:110px}
+  .chk{display:flex;align-items:center;gap:7px;font-size:14px;color:var(--txt);cursor:pointer;width:100%;margin-top:10px}
+  .chk input{width:18px;height:18px;accent-color:var(--brand)}
+  .hint{font-size:12px;color:var(--muted);margin-top:9px}
+  .srcbar{font-size:12px;color:var(--muted);padding:9px 11px;background:#fff;
+    border:1px solid var(--line);border-radius:9px;margin-bottom:12px;line-height:2}
+  .srcbar b{color:var(--txt)}
+  .badge{display:inline-block;font-size:11.5px;padding:2px 8px;border-radius:20px;
+    font-weight:600;margin-right:4px;white-space:nowrap}
+  .b-ok{background:var(--okbg);color:var(--ok)}
+  .b-warn{background:var(--warnbg);color:var(--warn)}
+  .b-bad{background:var(--badbg);color:var(--bad)}
+  .b-eng{background:#eaf0fb;color:var(--brand2)}
+  .b-gray{background:#eef1f5;color:#5b6673}
+  .qgroup{margin:14px 0;border-top:1px solid var(--line);padding-top:12px}
+  .qtitle{font-size:13px;color:var(--muted);margin-bottom:9px}
+  .qtitle b{color:var(--txt)}
+  .notice{border-left:4px solid var(--warn);background:var(--warnbg);color:#7a4b00;
+    border-radius:6px;padding:9px 11px;font-size:12.5px;margin:8px 0}
+  .notice.bad{border-color:var(--bad);background:var(--badbg);color:var(--bad)}
+  .card{border:1px solid var(--line);border-left:4px solid var(--brand);border-radius:9px;
+    padding:12px;margin-bottom:10px;background:#fcfdff}
+  .card .code{font-weight:700;font-size:16px;color:var(--brand2);text-decoration:none}
+  .card .name{margin:4px 0 7px;font-size:14px}
+  .meta{display:flex;gap:10px;flex-wrap:wrap;font-size:12px;color:var(--muted)}
+  .meta b{color:var(--txt);font-weight:500}
+  .repl{margin-top:8px;font-size:12.5px;background:var(--badbg);color:var(--bad);
+    padding:7px 9px;border-radius:6px}
+  .repl.ok{background:var(--okbg);color:var(--ok)}
+  .src{font-size:11.5px;color:var(--muted);margin-top:7px;word-break:break-all}
+  .src a{color:var(--brand);text-decoration:none}
+  .empty{color:var(--muted);font-size:13px;padding:8px 0}
+  .sumbox{border:1px solid var(--line);border-radius:10px;background:#fff;padding:11px 13px;
+    margin-bottom:12px;font-size:13px;display:flex;gap:14px;flex-wrap:wrap}
+  .sumbox b{font-size:16px;margin-right:3px}
+  .s-miss{color:var(--bad)}.s-change{color:var(--warn)}.s-repl{color:var(--brand)}
+  details{border:1px solid var(--line);border-radius:9px;background:#fff;padding:11px 13px;font-size:12.5px;color:var(--muted)}
+  summary{cursor:pointer;font-weight:600;color:var(--brand2)}
+  details p{margin:9px 0 0;line-height:1.7}
+  footer{text-align:center;color:var(--muted);font-size:11px;padding:6px 14px 24px;line-height:1.6}
+</style>
+</head>
+<body>
+<header>
+  <h1>工程建设规范查询工具</h1>
+  <p>设计 / 施工全周期 · 官方公开接口实时查询</p>
+</header>
+
+<div class="wrap">
+  <div class="srcbar" id="srcStatus">正在自检官方数据源…</div>
+
+  <div class="panel">
+    <h2>① 输入规范编号或关键词</h2>
+    <textarea id="input" placeholder="编号示例：&#10;GB 50016-2014&#10;JGJ 3-2010&#10;关键词示例：&#10;防火&#10;钢结构设计&#10;抗震设计"></textarea>
+    <label class="chk"><input type="checkbox" id="onlyEng" checked> 仅显示工程建设相关规范</label>
+    <div class="row">
+      <button id="btnQuery">开始查询</button>
+      <button class="ghost" id="btnDemo">编号示例</button>
+      <button class="ghost" id="btnKwDemo">关键词示例</button>
+      <button class="ghost" id="btnClear">清空</button>
+    </div>
+    <div class="hint">一行一条。编号查询自动提取纯数字核心；关键词查询走三源模糊检索。最多 20 条。</div>
+  </div>
+
+  <div class="panel" id="resultPanel" hidden>
+    <h2>② 查询结果</h2>
+    <div class="sumbox" id="summary" hidden></div>
+    <div id="results"></div>
+  </div>
+
+  <div class="panel">
+    <details>
+      <summary>数据流向 · 能力边界 · 免责说明</summary>
+      <p><b style="color:var(--txt)">数据发往哪里：</b>查询词经手机原生网络通道只发往两个官方公开平台——全国标准信息公共服务平台（std.samr.gov.cn）与国家工程建设标准化信息网（住建部 ccsn.org.cn），不上传到其他任何服务器。</p>
+      <p><b style="color:var(--txt)">结果可信度：</b>每条结果标注官方来源与查询时间；状态不明或跨源不一致时醒目提示。匹配强度分「精确 / 相关 / 泛化」。</p>
+      <p><b style="color:var(--txt)">能力边界：</b>数据来自公开接口，可能更新延迟或收录不全；工具仅作辅助检索，<b style="color:var(--bad)">正式采用前请务必打开官方详情核对原文</b>。</p>
+    </details>
+  </div>
+</div>
+
+<footer>数据来自官方公开平台，仅供参考；正式采用前请以官方原文为准。</footer>
+
+<script src="app.js"></script>
+<script>
+(function(){
+  "use strict";
+  var $ = function(id){return document.getElementById(id);};
+  function el(tag,cls,text){var e=document.createElement(tag);if(cls)e.className=cls;
+    if(text!==undefined)e.textContent=text;return e;}
+
+  function detailUrl(r){
+    if(r.kind==='ccsn')return 'https://www.ccsn.org.cn/newweb/standardQuery?keyword='+encodeURIComponent(r.code);
+    var base='https://std.samr.gov.cn/';
+    return base+(r.kind==='gb'?'gb/search/gbDetailed':'hb/search/stdHBDetailed')+'?id='+encodeURIComponent(r.id);
+  }
+  function stateBadge(s){
+    var n=({'现行有效':'现行','有效':'现行','已废止':'废止','作废':'废止',
+      '全部代替':'被代替','部分代替':'被代替'})[s]||s;
+    if(n==='现行'||n==='即将实施')return{cls:'b-ok',t:n};
+    if(n==='废止'||n==='被代替')return{cls:'b-bad',t:n};
+    return{cls:'b-warn',t:n||'状态待核实'};
+  }
+  function flagBadge(f){
+    if(f==='状态待核实'||f==='状态变化')return{cls:'b-warn',t:'⚠ '+f};
+    if(f==='已被替代'||f==='替代旧标准')return{cls:'b-bad',t:f};
+    return{cls:'b-gray',t:f};
+  }
+
+  function render(data){
+    var box=$('results');box.innerHTML='';
+    var total=0,missed=0,changed=0,replaced=0,unsured=0;
+    data.items.forEach(function(item){
+      var g=el('div','qgroup');
+      var t=el('div','qtitle');t.appendChild(el('b',null,item.input));
+      if(item.mode==='keyword')t.appendChild(el('span','badge b-eng','关键词模糊'));
+      g.appendChild(t);
+      (item.notes||[]).forEach(function(n){g.appendChild(el('div','notice',n));});
+      if(item.error){g.appendChild(el('div','empty',item.error));missed++;box.appendChild(g);return;}
+      if(!item.results.length){
+        g.appendChild(el('div','empty','⚠ 未找到相关标准：三路官方源均无匹配。请核对编号，或取消“仅工程建设”筛选重试。'));
+        missed++;box.appendChild(g);return;
+      }
+      item.results.forEach(function(r){
+        total++;
+        var c=el('div','card');
+        var head=el('div');
+        var a=el('a','code',r.code);a.href=detailUrl(r);a.target='_blank';a.rel='noopener noreferrer';
+        head.appendChild(a);
+        var sb=stateBadge(r.state_norm||r.state);
+        head.appendChild(document.createTextNode(' '));
+        head.appendChild(el('span','badge '+sb.cls,sb.t));
+        if(r.engineering)head.appendChild(el('span','badge b-eng','工程建设'));
+        if(r.match)head.appendChild(el('span','badge b-gray','匹配：'+r.match));
+        (r.flags||[]).forEach(function(f){
+          var fb=flagBadge(f);head.appendChild(el('span','badge '+fb.cls,fb.t));
+          if(f==='状态变化')changed++;
+          if(f==='已被替代'||f==='替代旧标准')replaced++;
+          if(f==='状态待核实')unsured++;
+        });
+        c.appendChild(head);
+        c.appendChild(el('div','name',r.name));
+        var meta=el('div','meta');
+        [['发布',r.issue],['实施',r.act],['废止',r.abolish],['性质',r.nature],['行业',r.trade]]
+          .forEach(function(p){if(p[1]){var s=el('span');s.appendChild(document.createTextNode(p[0]+'：'));
+            s.appendChild(el('b',null,p[1]));meta.appendChild(s);}});
+        c.appendChild(meta);
+        var reps=[];
+        (r.replaced_by||[]).forEach(function(x){reps.push('已被《'+x.code+'》替代');});
+        if(r.abolish&&!(r.replaced_by||[]).length)reps.push('已废止');
+        (r.replaces||[]).forEach(function(x){reps.push('代替了 '+x);});
+        if(reps.length)c.appendChild(el('div','repl'+(r.state==='现行'?' ok':''),reps.join('；')));
+        var src=el('div','src');
+        src.appendChild(document.createTextNode('来源：'));
+        var sl=el('a',null,r.source||'官方公开平台');sl.href=r.source_url||'https://std.samr.gov.cn/';
+        sl.target='_blank';sl.rel='noopener noreferrer';src.appendChild(sl);
+        src.appendChild(document.createTextNode(' · 查询时间：'+(r.checked_at||'-')));
+        c.appendChild(src);
+        g.appendChild(c);
+      });
+      box.appendChild(g);
+    });
+    var sm=$('summary');sm.innerHTML='';sm.hidden=false;
+    [['总结果',total,''],['未找到',missed,'s-miss'],['状态变化',changed,'s-change'],
+     ['替代关系',replaced,'s-repl'],['状态待核实',unsured,'s-change']]
+      .forEach(function(p){var d=el('span','sitem '+(p[2]||''));
+        d.appendChild(el('b',null,String(p[1])));d.appendChild(document.createTextNode(p[0]));sm.appendChild(d);});
+    $('resultPanel').hidden=false;
+  }
+
+  function checkSourceStatus(){
+    var box=$('srcStatus');
+    window.SpecApp.health().then(function(d){
+      box.innerHTML='';box.appendChild(el('b',null,'数据源自检：'));
+      [['gb','国标库'],['hb','行标库'],['ccsn','住建部库']].forEach(function(p){
+        var s=d.sources[p[0]]||{};
+        box.appendChild(el('span','badge '+(s.ok?'b-ok':'b-bad'),p[1]+'：'+(s.ok?'正常':'异常')));
+        box.appendChild(document.createTextNode(' '));
+      });
+      box.appendChild(el('span',null,'（'+(d.checked_at||'')+'，缓存 60 秒）'));
+      if(d.sources&&d.sources.ccsn&&!d.sources.ccsn.ok)
+        box.appendChild(el('div','notice bad','⚠ 住建部工程建设库接口异常：GB 5xxxx 等工程建设国标可能查不到，请访问官网核对。'));
+    }).catch(function(){box.textContent='数据源自检失败：请检查网络后重开应用。';});
+  }
+
+  $('btnQuery').addEventListener('click',function(){
+    var text=$('input').value.trim();
+    if(!text){alert('请输入规范编号或关键词');return;}
+    var btn=this;btn.disabled=true;btn.textContent='查询中…';
+    window.SpecApp.runQuery(text,$('onlyEng').checked).then(function(data){
+      render(data);btn.disabled=false;btn.textContent='开始查询';
+    }).catch(function(e){btn.disabled=false;btn.textContent='开始查询';alert('查询失败：'+(e.message||e));});
+  });
+  $('btnDemo').addEventListener('click',function(){$('input').value='GB 50016-2014\nJGJ 3-2010';});
+  $('btnKwDemo').addEventListener('click',function(){$('input').value='防火\n钢结构设计\n抗震设计';});
+  $('btnClear').addEventListener('click',function(){
+    $('input').value='';$('results').innerHTML='';$('summary').hidden=true;$('resultPanel').hidden=true;
+  });
+
+  // Capacitor 原生插件注入后再自检；带重试兜底，避免状态栏卡在"正在自检"
+  var tried=0;
+  function readyCheck(){
+    if(window.Capacitor&&window.Capacitor.Plugins&&window.Capacitor.Plugins.NativeHttp){checkSourceStatus();return;}
+    if(++tried<20)setTimeout(readyCheck,200);
+    else $('srcStatus').textContent='原生网络通道未就绪，请重新打开应用。';
+  }
+  setTimeout(readyCheck,100);
+})();
+</script>
+</body>
+</html>
