@@ -1,0 +1,14 @@
+{
+  "appId": "com.cditsjk.specquery",
+  "appName": "工程建设规范查询",
+  "webDir": "www",
+  "android": {
+    "allowMixedContent": true,
+    "captureInput": false
+  },
+  "plugins": {
+    "NativeHttp": {
+      "allowedHosts": ["std.samr.gov.cn", "www.ccsn.org.cn"]
+    }
+  }
+}
