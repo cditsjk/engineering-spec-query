@@ -13,10 +13,15 @@
 from __future__ import annotations
 
 import json
+import os
+import sys
 import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import server as cfg   # 只读复用 server.py 的 config.json 加载与安全校验
 
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/124.0 Safari/537.36")
@@ -78,6 +83,8 @@ def check_json(name: str, url: str, params: dict, fields: tuple,
 def main() -> None:
     print("=" * 70)
     print("官方接口自检 · %s" % datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
+    print("住建部地址：%s" % cfg.CCSN)
+    print("接口路径：%s" % ", ".join(cfg.CCSN_API_PATHS))
     print("=" * 70)
 
     results = {}
@@ -90,34 +97,37 @@ def main() -> None:
         {"searchText": "JGJ 3", "pageSize": 3, "pageNumber": 1},
         ("id", "C_STD_CODE", "C_C_NAME", "STATE"))
 
-    # 住建部：新路径必须通过；旧路径 404 属预期，仅作参考
+    # 住建部：按 config.json 中的候选路径逐个探测
     ccsn_fields = ("Guid", "StandardCode", "StandardCNName", "StandardState",
                    "PublishDate", "PerformDate")
-    results["住建部 /newweb（现行）"] = check_json(
-        "住建部 /newweb（现行）",
-        "https://www.ccsn.org.cn/newweb/api/StandardQuery.assx/queryStandard",
-        {"gjz": "50016", "pageIndex": 1, "pageSize": 2},
-        ccsn_fields, post=True, list_key="List")
-    old_code, _, _ = fetch(
-        "https://www.ccsn.org.cn/api/StandardQuery.assx/queryStandard",
-        {"gjz": "50016", "pageIndex": 1, "pageSize": 2}, post=True)
-    print("%s %-26s %s" % ("[INFO]" if old_code == 404 else BAD,
-                           "住建部 /api（旧路径）",
-                           "404（已废弃，符合预期）" if old_code == 404
-                           else "HTTP %s（需人工确认）" % old_code))
+    ccsn_ok = False
+    for p in cfg.CCSN_API_PATHS:
+        if check_json("住建部 " + p, cfg.CCSN + p,
+                      {"gjz": "50016", "pageIndex": 1, "pageSize": 2},
+                      ccsn_fields, post=True, list_key="List"):
+            ccsn_ok = True
+            break
+    results["住建部工程建设库"] = ccsn_ok
+    old_path = "/api/StandardQuery.assx/queryStandard"
+    if old_path not in cfg.CCSN_API_PATHS:
+        old_code, _, _ = fetch(cfg.CCSN + old_path,
+                               {"gjz": "50016", "pageIndex": 1, "pageSize": 2}, post=True)
+        print("%s %-26s %s" % ("[INFO]" if old_code == 404 else BAD,
+                               "住建部 /api（旧路径）",
+                               "404（已废弃，符合预期）" if old_code == 404
+                               else "HTTP %s（需人工确认）" % old_code))
 
     print("-" * 70)
-    if not results.get("住建部 /newweb（现行）"):
-        ccsn_code, _, ccsn_err = fetch(
-            "https://www.ccsn.org.cn/newweb/api/StandardQuery.assx/queryStandard",
-            {"gjz": "50016", "pageIndex": 1, "pageSize": 1}, post=True)
-        home_code, _, home_err = fetch("https://www.ccsn.org.cn/")
+    if not ccsn_ok:
+        ccsn_code, _, ccsn_err = fetch(cfg.CCSN + cfg.CCSN_API_PATHS[0],
+                                       {"gjz": "50016", "pageIndex": 1, "pageSize": 1}, post=True)
+        home_code, _, home_err = fetch(cfg.CCSN + "/")
         if home_code != 200 and ccsn_code in (404, 405):
             print("诊断：官方站点整站异常（首页 HTTP %s，接口 HTTP %s），" % (home_code, ccsn_code))
             print("      属维护或上游服务未就绪，并非接口地址变更；程序每分钟自动重试，无需改代码。")
         elif ccsn_code in (404, 405):
             print("诊断：首页正常但接口返回 HTTP %s，地址或请求方式可能已调整。" % ccsn_code)
-            print("      到官网抓包确认新路径，追加到 server.py 的 CCSN_API_PATHS 即可。")
+            print("      到官网抓包确认新路径，写入 config.json 的 ccsn_api_paths 后重启即可。")
         elif ccsn_code == 0:
             print("诊断：源站不可达（%s），属官方站点维护或网络故障，" % ccsn_err)
             print("      并非接口地址变更；程序每分钟自动重试，无需改代码或重启。")
