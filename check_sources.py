@@ -50,7 +50,12 @@ def check_json(name: str, url: str, params: dict, fields: tuple,
                *, post: bool = False, list_key: str = "rows") -> bool:
     code, body, err = fetch(url, params, post=post)
     if code != 200:
-        print("%s %-26s %s" % (BAD, name, err or "非 200"))
+        detail = err or "非 200"
+        if code == 0 and "502" in detail:
+            detail += "（代理网关拦截，源站可能不可达）"
+        elif code == 0 and any(k in detail.lower() for k in ("refused", "10061")):
+            detail += "（源站拒绝连接，疑似维护/宕机）"
+        print("%s %-26s %s" % (BAD, name, detail))
         return False
     try:
         obj = json.loads(body.decode("utf-8", "ignore"))
@@ -96,15 +101,28 @@ def main() -> None:
     old_code, _, _ = fetch(
         "https://www.ccsn.org.cn/api/StandardQuery.assx/queryStandard",
         {"gjz": "50016", "pageIndex": 1, "pageSize": 2}, post=True)
-    print("%s %-26s %s" % (OK if old_code == 404 else "[INFO]",
+    print("%s %-26s %s" % ("[INFO]" if old_code == 404 else BAD,
                            "住建部 /api（旧路径）",
                            "404（已废弃，符合预期）" if old_code == 404
                            else "HTTP %s（需人工确认）" % old_code))
 
     print("-" * 70)
     if not results.get("住建部 /newweb（现行）"):
-        print("提示：住建部接口可能再次迁移。请到官网抓包确认新路径，")
-        print("      然后把它追加到 server.py 顶部的 CCSN_API_PATHS 即可，业务代码无需改动。")
+        ccsn_code, _, ccsn_err = fetch(
+            "https://www.ccsn.org.cn/newweb/api/StandardQuery.assx/queryStandard",
+            {"gjz": "50016", "pageIndex": 1, "pageSize": 1}, post=True)
+        home_code, _, home_err = fetch("https://www.ccsn.org.cn/")
+        if home_code != 200 and ccsn_code in (404, 405):
+            print("诊断：官方站点整站异常（首页 HTTP %s，接口 HTTP %s），" % (home_code, ccsn_code))
+            print("      属维护或上游服务未就绪，并非接口地址变更；程序每分钟自动重试，无需改代码。")
+        elif ccsn_code in (404, 405):
+            print("诊断：首页正常但接口返回 HTTP %s，地址或请求方式可能已调整。" % ccsn_code)
+            print("      到官网抓包确认新路径，追加到 server.py 的 CCSN_API_PATHS 即可。")
+        elif ccsn_code == 0:
+            print("诊断：源站不可达（%s），属官方站点维护或网络故障，" % ccsn_err)
+            print("      并非接口地址变更；程序每分钟自动重试，无需改代码或重启。")
+        else:
+            print("诊断：住建部源返回 HTTP %s，请稍后重试或访问官网核对。" % ccsn_code)
 
     # 详情页只验可达性与关键标记
     code, b, err = fetch("https://std.samr.gov.cn/gb/search/gbDetailed",
