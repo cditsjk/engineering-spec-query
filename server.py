@@ -43,6 +43,7 @@ CCSN_API_PATHS = (
     "/newweb/api/StandardQuery.assx/queryStandard",
     "/api/StandardQuery.assx/queryStandard",
 )
+CCSN_RETRY_INTERVAL = 60      # 住建部探测失败后自动重探间隔（秒），源站恢复无需重启
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " \
      "(KHTML, like Gecko) Chrome/124.0 Safari/537.36"
 HTTP_TIMEOUT = 12            # 单次官方请求超时（秒）
@@ -316,6 +317,21 @@ def _take_slot() -> None:
         time.sleep(delay)
 
 
+# 按 host 记录最近一次请求失败类别，用于区分「接口改址」与「源站不可达」
+_fetch_errors: dict[str, str] = {}
+
+
+def _classify_error(e: Exception) -> str:
+    """把网络异常归类，避免把源站宕机误报成接口地址变更。"""
+    if isinstance(e, HTTPError):
+        return "path" if e.code in (400, 401, 403, 404, 405) else "server"
+    text = str(e).lower()
+    if any(k in text for k in ("refused", "10061", "tunnel", "502", "503", "504",
+                               "timed out", "timeout", "unreachable", "dns", "resolve")):
+        return "down"
+    return "network"
+
+
 def _fetch(path: str, params: dict, *, post: bool = False,
            base: str = BASE) -> bytes | None:
     """受控地请求官方接口：固定域名 + 固定路径，不接受任意 URL。
@@ -338,9 +354,12 @@ def _fetch(path: str, params: dict, *, post: bool = False,
     try:
         req = Request(url, data=body, headers=headers)
         with urlopen(req, timeout=HTTP_TIMEOUT) as resp:
-            return resp.read()
+            data = resp.read()
+        _fetch_errors.pop(host, None)
+        return data
     except (URLError, HTTPError, TimeoutError, OSError) as e:
-        log("fetch error %s -> %s" % (url.split("?")[0], e))
+        _fetch_errors[host] = _classify_error(e)
+        log("fetch error %s -> %s (%s)" % (url.split("?")[0], e, _fetch_errors[host]))
         return None
 
 
@@ -391,8 +410,9 @@ def query_std(query: str, kind: str, limit: int | None = None) -> list[dict]:
     return result
 
 
-# 住建部接口探测结果：None=未探测，""=全部候选失败，其余=当前可用路径
-_ccsn_path = [None]
+# 住建部接口探测状态：path=None 未探测 / "" 全部失败 / 非空=当前可用路径
+# reason 记录失败类别（down=不可达，site=整站维护，path=接口改址，server=服务端错误）
+_ccsn_state = {"path": None, "reason": "", "failed_at": 0.0}
 _ccsn_lock = threading.Lock()
 
 
@@ -400,12 +420,18 @@ def probe_ccsn_path(force: bool = False) -> str:
     """自动探测可用的住建部接口路径，结果在进程内缓存。
 
     官方在 2026-12 把 /api/... 迁到 /newweb/api/...；以后若再改路径，
-    只需在 CCSN_API_PATHS 追加候选，本函数会自动挑出可用的那个，
-    无需改业务代码、也无需用户更新程序逻辑。
+    只需在 CCSN_API_PATHS 追加候选，本函数会自动挑出可用的那个。
+    探测失败时记录原因和时间戳，超过 CCSN_RETRY_INTERVAL 自动重探，
+    源站恢复后无需重启程序；健康自检可 force=True 立即重探。
     """
     with _ccsn_lock:
-        if not force and _ccsn_path[0] is not None:
-            return _ccsn_path[0]
+        st = _ccsn_state
+        if st["path"]:
+            return st["path"]
+        if (not force and st["path"] == ""
+                and time.time() - st["failed_at"] < CCSN_RETRY_INTERVAL):
+            return ""
+        _fetch_errors.pop("www.ccsn.org.cn", None)
         for p in CCSN_API_PATHS:
             data = _fetch(p, {"gjz": "50016", "pageIndex": 1, "pageSize": 1},
                           post=True, base=CCSN)
@@ -414,14 +440,37 @@ def probe_ccsn_path(force: bool = False) -> str:
             try:
                 obj = json.loads(data.decode("utf-8", "ignore"))
                 if isinstance(obj.get("List"), list):
-                    _ccsn_path[0] = p
+                    st["path"] = p
+                    st["reason"] = ""
                     log("ccsn api path -> " + p)
                     return p
             except (ValueError, AttributeError):
                 continue
-        _ccsn_path[0] = ""
-        log("ccsn api unavailable: all candidate paths failed")
+        reason = _fetch_errors.get("www.ccsn.org.cn", "unknown")
+        if reason == "path":
+            # 首页也 404/异常 → 整站维护，而非单个接口迁移
+            if _fetch("/", {}, base=CCSN) is None:
+                reason = "site"
+        st["path"] = ""
+        st["reason"] = reason
+        st["failed_at"] = time.time()
+        log("ccsn api unavailable: reason=%s" % reason)
         return ""
+
+
+def ccsn_diagnosis() -> str:
+    """根据失败原因给出准确提示，不把源站宕机误报为接口地址变更。"""
+    reason = _ccsn_state.get("reason", "")
+    if reason in ("down", "server", "network", "site"):
+        return ("住建部工程建设库暂不可达（官方源站维护或网络故障，并非接口地址变更），"
+                "GB 5xxxx 等工程建设国标可能查不到；程序会每分钟自动重试，"
+                "急需核对请访问 www.ccsn.org.cn 或住建部官网。")
+    if reason == "path":
+        return ("住建部工程建设库接口地址可能已调整（返回 404/405），"
+                "GB 5xxxx 等工程建设国标可能查不到；请运行 check_sources.py 确认新路径，"
+                "或访问 www.ccsn.org.cn 核对官方原文。")
+    return ("住建部工程建设库接口暂不可用，GB 5xxxx 等工程建设国标可能查不到；"
+            "请稍后重试或访问 www.ccsn.org.cn 核对官方原文。")
 
 
 def _pick_field(r: dict, *names: str) -> str:
@@ -688,12 +737,9 @@ def _query_one(raw: str, only_eng: bool) -> dict:
         r["flags"] = flags
 
     notes = check_consistency(results)
-    # 住建部源不可用时明确提示：工程建设国标可能查不到，避免用户误以为“没有该标准”
-    if ccsn_q and not _ccsn_path[0]:
-        notes = list(notes) + [
-            "住建部工程建设库接口暂不可用（官方可能调整了接口地址），工程建设国标可能查不到；"
-            "请访问 www.ccsn.org.cn 核对官方原文。"
-        ]
+    # 住建部源不可用时按真实原因提示，避免误判为“接口改址”或“没有该标准”
+    if ccsn_q and not _ccsn_state["path"]:
+        notes = list(notes) + [ccsn_diagnosis()]
     # 编号模式：若没有任何“精确/相关”命中（全是泛化），明确提示未精确找到，
     # 避免用户把模糊结果误当成目标标准。
     low_conf = False
@@ -732,7 +778,7 @@ def check_sources() -> dict:
     probes = {
         "gb": lambda: bool(query_std("1499.1", "gb", 1)),
         "hb": lambda: bool(query_std("JGJ 3", "hb", 1)),
-        "ccsn": lambda: bool(probe_ccsn_path()),
+        "ccsn": lambda: bool(probe_ccsn_path(force=True)),
     }
     status: dict[str, dict] = {}
     with ThreadPoolExecutor(max_workers=len(probes)) as ex:
@@ -752,9 +798,9 @@ def check_sources() -> dict:
     for k, v in status.items():
         v["name"] = labels[k]
         v["note"] = "正常" if v["ok"] else (
-            "接口不可用或地址可能已调整，请访问官网核对" if k == "ccsn" else "接口暂不可用")
-    if status.get("ccsn", {}).get("ok"):
-        status["ccsn"]["path"] = _ccsn_path[0]
+            ccsn_diagnosis() if k == "ccsn" else "接口暂不可用")
+    status["ccsn"]["path"] = _ccsn_state["path"]
+    status["ccsn"]["reason"] = _ccsn_state["reason"]
     result = {
         "ok": all(v["ok"] for v in status.values()),
         "sources": status,
