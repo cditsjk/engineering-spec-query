@@ -425,7 +425,7 @@
       var sources = {};
       pairs.forEach(function (p) {
         sources[p[0]] = { ok: p[1], name: SOURCE_LABEL[p[0]],
-          note: p[1] ? '正常' : '接口不可用或地址可能已调整，请访问官网核对' };
+          note: p[1] ? '正常' : '暂不可达或接口已调整，请稍后重试并访问官网核对' };
       });
       return { ok: pairs.every(function (p) { return p[1]; }), sources: sources, checked_at: nowStamp() };
     });
