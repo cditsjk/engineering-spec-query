@@ -28,7 +28,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlparse
 from urllib.request import Request, urlopen
 from urllib.error import URLError, HTTPError
 
@@ -36,13 +36,16 @@ from urllib.error import URLError, HTTPError
 # 配置
 # ---------------------------------------------------------------------------
 BASE = "https://std.samr.gov.cn"
-CCSN = "https://www.ccsn.org.cn"     # 国家工程建设标准化信息网（住建部工程建设国标权威源）
-# 住建部接口路径候选：官方曾在 2026-12 把 /api/... 迁到 /newweb/api/...。
-# 这里保留新旧路径，启动时自动探测可用者；以后官方再改路径，只需在此追加一项。
-CCSN_API_PATHS = (
+DEFAULT_CCSN = "https://www.ccsn.org.cn"   # 国家工程建设标准化信息网（住建部工程建设国标权威源）
+# 默认住建部接口路径候选；可在 exe 同目录 config.json 覆盖，无需重打包。
+DEFAULT_CCSN_API_PATHS = (
     "/newweb/api/StandardQuery.assx/queryStandard",
     "/api/StandardQuery.assx/queryStandard",
 )
+DEFAULT_CCSN_HOME = "/newweb/standardQuery"
+CCSN = DEFAULT_CCSN
+CCSN_API_PATHS = DEFAULT_CCSN_API_PATHS
+CCSN_HOME_PATH = DEFAULT_CCSN_HOME
 CCSN_RETRY_INTERVAL = 60      # 住建部探测失败后自动重探间隔（秒），源站恢复无需重启
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " \
      "(KHTML, like Gecko) Chrome/124.0 Safari/537.36"
@@ -77,8 +80,9 @@ ENG_KEYWORDS = (
     "验收", "安全", "勘察", "水利", "电力", "人防", "地下", "装配式", "绿色",
 )
 
-# 仅允许请求的官方域名（防 SSRF：绝不请求用户传入的任意 URL）
-ALLOWED_HOSTS = ("std.samr.gov.cn", "www.ccsn.org.cn")
+# 仅允许请求的官方域名（防 SSRF）；config.json 指定的公网官方域名会并入白名单
+DEFAULT_ALLOWED_HOSTS = ("std.samr.gov.cn", "www.ccsn.org.cn")
+ALLOWED_HOSTS = DEFAULT_ALLOWED_HOSTS
 
 # 官方来源标注（用于结果可信度：让用户清楚每条数据来自哪个平台）
 SOURCE_LABEL = {
@@ -125,7 +129,7 @@ def annotate_source(r: dict) -> dict:
     """给单条结果附上官方来源名称与查询时间"""
     r["source"] = SOURCE_LABEL.get(r.get("kind", ""), "官方公开平台")
     r["source_url"] = (
-        "https://www.ccsn.org.cn/newweb/standardQuery" if r.get("kind") == "ccsn"
+        CCSN + CCSN_HOME_PATH if r.get("kind") == "ccsn"
         else "https://std.samr.gov.cn/"
     )
     r["checked_at"] = now_stamp()
@@ -170,11 +174,16 @@ def resource_path(rel: str) -> str:
     return os.path.join(base, rel)
 
 
-def _log_dir() -> str:
-    """打包后写到可执行文件所在目录（而非 _MEIPASS 临时目录），便于排查"""
+def _exe_dir() -> str:
+    """打包后为 exe 所在目录，开发时为脚本所在目录"""
     if getattr(sys, "frozen", False):
         return os.path.dirname(sys.executable)
     return os.path.dirname(os.path.abspath(__file__))
+
+
+def _log_dir() -> str:
+    """打包后写到可执行文件所在目录（而非 _MEIPASS 临时目录），便于排查"""
+    return _exe_dir()
 
 
 def log(msg: str) -> None:
@@ -185,6 +194,92 @@ def log(msg: str) -> None:
             f.write(time.strftime("[%H:%M:%S] ") + str(msg) + "\n")
     except Exception:
         pass
+
+
+# ---------------------------------------------------------------------------
+# 外部地址配置：exe 同目录 config.json，换官网/接口地址无需重打包
+# 安全约束：仅 HTTPS 公网域名，拒绝内网/IP/非 443 端口，仍受白名单保护
+# ---------------------------------------------------------------------------
+_PRIVATE_HOST_RE = re.compile(
+    r"^(?:localhost|127\.|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|"
+    r"169\.254\.|0\.|::1|fe80:)", re.I)
+_IPV4_RE = re.compile(r"^\d+(?:\.\d+){3}$")
+
+
+def _safe_config_base(raw: object) -> str | None:
+    """校验配置中的官网地址，只允许 https + 公网合法域名"""
+    if not isinstance(raw, str):
+        return None
+    try:
+        u = urlparse(raw.strip())
+    except ValueError:
+        return None
+    if (u.scheme != "https" or u.username or u.password or u.query
+            or u.fragment or u.path not in ("", "/") or u.port not in (None, 443)):
+        return None
+    host = (u.hostname or "").lower()
+    if not host or "." not in host or _PRIVATE_HOST_RE.match(host) or _IPV4_RE.match(host):
+        return None
+    return "https://" + host
+
+
+def _safe_config_path(raw: object) -> str | None:
+    """校验配置中的接口路径，禁止路径穿越与协议相对 URL"""
+    if not isinstance(raw, str):
+        return None
+    s = raw.strip()
+    if not s.startswith("/") or "//" in s or "\\" in s or ".." in s or "?" in s or "#" in s:
+        return None
+    return s
+
+
+def load_config(create_template: bool = False) -> dict:
+    """读取 exe 同目录 config.json，覆盖住建部地址与接口路径；无效项回退默认。"""
+    global CCSN, CCSN_API_PATHS, CCSN_HOME_PATH, ALLOWED_HOSTS
+    cfg_path = os.path.join(_exe_dir(), "config.json")
+    base, paths, home = DEFAULT_CCSN, DEFAULT_CCSN_API_PATHS, DEFAULT_CCSN_HOME
+    if os.path.isfile(cfg_path):
+        try:
+            with open(cfg_path, encoding="utf-8") as f:
+                obj = json.load(f)
+            if not isinstance(obj, dict):
+                raise ValueError("root must be an object")
+            b = _safe_config_base(obj.get("ccsn_base", ""))
+            if b:
+                base = b
+            else:
+                log("config.json: invalid ccsn_base, fallback to default")
+            ps = obj.get("ccsn_api_paths")
+            if isinstance(ps, list) and ps:
+                valid = [p for p in (_safe_config_path(x) for x in ps) if p]
+                if valid:
+                    paths = tuple(valid)
+            h = _safe_config_path(obj.get("ccsn_home"))
+            if h:
+                home = h
+        except Exception as e:
+            log("config.json load failed: %r" % (e,))
+    elif create_template:
+        try:
+            with open(cfg_path, "w", encoding="utf-8") as f:
+                json.dump({"ccsn_base": base, "ccsn_api_paths": list(paths),
+                           "ccsn_home": home}, f, ensure_ascii=False, indent=2)
+            log("created default config.json at " + cfg_path)
+        except Exception as e:
+            log("cannot write config.json: %r" % (e,))
+    CCSN = base
+    CCSN_API_PATHS = paths
+    CCSN_HOME_PATH = home
+    hosts = set(DEFAULT_ALLOWED_HOSTS)
+    h = urlparse(base).hostname
+    if h:
+        hosts.add(h.lower())
+    ALLOWED_HOSTS = tuple(sorted(hosts))
+    return {"path": cfg_path, "base": base, "api_paths": paths,
+            "home": home, "allowed_hosts": ALLOWED_HOSTS}
+
+
+load_config(create_template=False)
 
 
 # ---------------------------------------------------------------------------
@@ -431,7 +526,8 @@ def probe_ccsn_path(force: bool = False) -> str:
         if (not force and st["path"] == ""
                 and time.time() - st["failed_at"] < CCSN_RETRY_INTERVAL):
             return ""
-        _fetch_errors.pop("www.ccsn.org.cn", None)
+        host = urlparse(CCSN).hostname or "www.ccsn.org.cn"
+        _fetch_errors.pop(host, None)
         for p in CCSN_API_PATHS:
             data = _fetch(p, {"gjz": "50016", "pageIndex": 1, "pageSize": 1},
                           post=True, base=CCSN)
@@ -446,7 +542,7 @@ def probe_ccsn_path(force: bool = False) -> str:
                     return p
             except (ValueError, AttributeError):
                 continue
-        reason = _fetch_errors.get("www.ccsn.org.cn", "unknown")
+        reason = _fetch_errors.get(host, "unknown")
         if reason == "path":
             # 首页也 404/异常 → 整站维护，而非单个接口迁移
             if _fetch("/", {}, base=CCSN) is None:
@@ -461,16 +557,17 @@ def probe_ccsn_path(force: bool = False) -> str:
 def ccsn_diagnosis() -> str:
     """根据失败原因给出准确提示，不把源站宕机误报为接口地址变更。"""
     reason = _ccsn_state.get("reason", "")
+    host = urlparse(CCSN).hostname or "www.ccsn.org.cn"
     if reason in ("down", "server", "network", "site"):
         return ("住建部工程建设库暂不可达（官方源站维护或网络故障，并非接口地址变更），"
                 "GB 5xxxx 等工程建设国标可能查不到；程序会每分钟自动重试，"
-                "急需核对请访问 www.ccsn.org.cn 或住建部官网。")
+                "急需核对请访问 %s 或住建部官网。" % host)
     if reason == "path":
         return ("住建部工程建设库接口地址可能已调整（返回 404/405），"
-                "GB 5xxxx 等工程建设国标可能查不到；请运行 check_sources.py 确认新路径，"
-                "或访问 www.ccsn.org.cn 核对官方原文。")
+                "GB 5xxxx 等工程建设国标可能查不到；可修改 exe 同目录 config.json 的 "
+                "ccsn_api_paths 后重启，或访问 %s 核对官方原文。" % host)
     return ("住建部工程建设库接口暂不可用，GB 5xxxx 等工程建设国标可能查不到；"
-            "请稍后重试或访问 www.ccsn.org.cn 核对官方原文。")
+            "请稍后重试或访问 %s 核对官方原文。" % host)
 
 
 def _pick_field(r: dict, *names: str) -> str:
@@ -1077,6 +1174,8 @@ def pick_port(start: int) -> int:
 
 
 def main() -> None:
+    cfg = load_config(create_template=True)
+    log("config -> base=%s paths=%s" % (cfg["base"], cfg["api_paths"]))
     port = pick_port(8765)
     _serving_port[0] = port
     # 仅绑定回环地址：局域网内其他机器无法访问本地服务
