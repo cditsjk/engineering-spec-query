@@ -435,7 +435,7 @@
       box.appendChild(el('span',null,'（'+(d.checked_at||'')+'，结果缓存 60 秒）'));
       if(src.ccsn && !src.ccsn.ok){
         box.appendChild(el('div','notice bad',
-          '⚠ 住建部工程建设库接口异常：GB 5xxxx 等工程建设国标可能查不到。请访问 www.ccsn.org.cn 核对官方原文，或稍后重试。'));
+          '⚠ 住建部工程建设库：'+(src.ccsn.note||'暂不可用，请稍后重试')));
       }
     }).catch(function(){ box.textContent='数据源自检失败：本地服务未就绪。'; });
   }
